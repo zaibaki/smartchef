@@ -1,0 +1,48 @@
+# Xcode
+*.xcuserstate
+*.xcuserdata/
+xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# Build products
+DerivedData/
+build/
+*.o
+*.d
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# macOS
+.DS_Store
+*.DS_Store
+**/.DS_Store
+
+# CocoaPods
+Pods/
+Podfile.lock
+
+# Carthage
+Carthage/Build/
+
+# Fastlane
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/**/*.png
+fastlane/test_output
+
+# Secrets — never commit
+Secrets.swift
+**/Secrets.swift
+
+# Playgrounds
+timeline.xctimeline
+playground.xcworkspace
+
+# SPM resolved file (optional — remove if you want to track it)
+# Package.resolved
