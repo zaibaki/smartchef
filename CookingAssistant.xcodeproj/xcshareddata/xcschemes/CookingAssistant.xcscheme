@@ -77,7 +77,7 @@
       </BuildableProductRunnable>
       <EnvironmentVariables>
          <EnvironmentVariable
-            key = "OPENAI_API_KEY"
+            key = "GEMINI_API_KEY"
             value = "value_here"
             isEnabled = "YES">
          </EnvironmentVariable>

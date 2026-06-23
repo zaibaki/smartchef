@@ -1,17 +1,30 @@
 import SwiftUI
 
 struct MainTabView: View {
+    @State private var selectedTab = 0
+    
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             NavigationStack {
-                CameraView()
+                HomeView(selectedTab: $selectedTab)
+                    .chefCanvasBackground()
             }
-            .tabItem { Label("Cook", systemImage: "camera.fill") }
+            .tag(0)
+            .tabItem { Label("Home", systemImage: "house") }
 
             NavigationStack {
                 HistoryView()
+                    .chefCanvasBackground()
             }
-            .tabItem { Label("History", systemImage: "clock.fill") }
+            .tag(1)
+            .tabItem { Label("Recipes", systemImage: "book.pages") }
+
+            NavigationStack {
+                MealPlannerView()
+            }
+            .tag(2)
+            .tabItem { Label("Planner", systemImage: "calendar") }
         }
+        .tint(AppTheme.accent)
     }
 }

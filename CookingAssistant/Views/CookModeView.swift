@@ -10,9 +10,6 @@ struct CookModeView: View {
     @State private var question = ""
     @State private var isSendingQuestion = false
     @State private var showCompletionAlert = false
-    @State private var dragOffset: CGFloat = 0
-
-    // MARK: - Derived state
 
     private var hasSteps: Bool { !viewModel.cookSteps.isEmpty }
     private var isFirstStep: Bool { viewModel.currentStepIndex == 0 }
@@ -24,294 +21,125 @@ struct CookModeView: View {
         guard hasSteps else { return "" }
         return viewModel.cookSteps[viewModel.currentStepIndex]
     }
-    private var latestAnswer: QAEntry? {
-        viewModel.qaThread.last { !$0.answer.isEmpty || $0.isStreaming }
+    private var progress: Double {
+        guard hasSteps else { return 0 }
+        return Double(viewModel.currentStepIndex + 1) / Double(viewModel.cookSteps.count)
     }
-
-    // MARK: - Body
 
     var body: some View {
-        ZStack {
-            Color(uiColor: .systemBackground)
-                .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                // ── Header ──────────────────────────────────────────────────
-                headerBar
-
-                Divider()
-
-                // ── Step content ─────────────────────────────────────────────
-                stepContent
-                    .gesture(swipeGesture)
-
-                Divider()
-
-                // ── Navigation buttons ────────────────────────────────────────
-                navigationButtons
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 16)
-
-                Divider()
-
-                // ── Q&A panel ─────────────────────────────────────────────────
-                qaPanel
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+        VStack(spacing: 0) {
+            // Minimalist Progress Header
+            VStack(spacing: 12) {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(AppTheme.secondaryText)
+                    }
+                    Spacer()
+                    Text("STEP \(viewModel.currentStepIndex + 1) OF \(viewModel.cookSteps.count)")
+                        .font(AppTheme.caption(12).weight(.bold))
+                        .kerning(1.5)
+                        .foregroundStyle(AppTheme.secondaryText)
+                    Spacer()
+                    Spacer().frame(width: 20)
+                }
+                .padding(.horizontal, AppTheme.padding)
+                
+                // Thin Progress Bar
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Rectangle()
+                            .fill(AppTheme.border)
+                            .frame(height: 2)
+                        Rectangle()
+                            .fill(AppTheme.accent)
+                            .frame(width: geo.size.width * progress, height: 2)
+                            .animation(.spring(), value: progress)
+                    }
+                }
+                .frame(height: 2)
             }
-        }
-        .navigationBarHidden(true)
-        .onAppear {
-            UIApplication.shared.isIdleTimerDisabled = true
-        }
-        .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
-        }
-        .alert("Great job! Enjoy your meal.", isPresented: $showCompletionAlert) {
-            Button("Done") {
-                showCompletionAlert = false
-                dismiss()
-            }
-        } message: {
-            Text("You've completed all the steps.")
-        }
-        .alert("Error", isPresented: Binding(
-            get: { viewModel.errorMessage != nil },
-            set: { if !$0 { viewModel.errorMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) { viewModel.errorMessage = nil }
-        } message: {
-            Text(viewModel.errorMessage ?? "")
-        }
-    }
-
-    // MARK: - Header bar
-
-    private var headerBar: some View {
-        HStack {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Exit cook mode")
-            }
-            .buttonStyle(.plain)
-            .padding(.leading, 20)
+            .padding(.top, 16)
 
             Spacer()
 
-            if hasSteps {
-                Text("Step \(viewModel.currentStepIndex + 1) of \(viewModel.cookSteps.count)")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-                .frame(width: 44) // balance exit button width
-        }
-        .padding(.vertical, 14)
-    }
-
-    // MARK: - Step content
-
-    private var stepContent: some View {
-        GeometryReader { proxy in
+            // Step Content
             ScrollView {
-                VStack(alignment: .center, spacing: 0) {
-                    Spacer(minLength: 32)
-
-                    if hasSteps {
-                        // Step number chip
-                        Text("Step \(viewModel.currentStepIndex + 1)")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(Color.accentColor, in: Capsule())
-                            .padding(.bottom, 24)
-
-                        // Step text — minimum 22pt
-                        Text(currentStep)
-                            .font(.system(size: 24, weight: .regular, design: .rounded))
-                            .minimumScaleFactor(0.7)
-                            .multilineTextAlignment(.center)
-                            .lineSpacing(6)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 28)
-                            .animation(.easeInOut(duration: 0.25), value: viewModel.currentStepIndex)
-                            .id(viewModel.currentStepIndex) // forces text re-render on step change
-                    } else {
-                        Text("No steps available.")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 28)
-                    }
-
-                    Spacer(minLength: 32)
+                VStack(spacing: 40) {
+                    Text("\(viewModel.currentStepIndex + 1)")
+                        .font(AppTheme.serifTitle(48))
+                        .foregroundStyle(AppTheme.accent.opacity(0.3))
+                    
+                    Text(currentStep)
+                        .font(AppTheme.serifTitle(28))
+                        .foregroundStyle(AppTheme.text)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(10)
+                        .padding(.horizontal, 32)
+                        .id(viewModel.currentStepIndex)
+                        .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
-                .frame(minHeight: proxy.size.height)
+                .padding(.vertical, 60)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .gesture(swipeGesture)
+
+            Spacer()
+
+            // Navigation Arrows
+            HStack {
+                Button(action: goBack) {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 24, weight: .light))
+                        .padding(20)
+                }
+                .disabled(isFirstStep)
+                .foregroundStyle(isFirstStep ? AppTheme.border : AppTheme.accent)
+
+                Spacer()
+                
+                Button(action: goNext) {
+                    HStack(spacing: 8) {
+                        Text(isLastStep ? "FINISH" : "")
+                            .font(AppTheme.caption(14).weight(.bold))
+                        Image(systemName: isLastStep ? "checkmark" : "arrow.right")
+                            .font(.system(size: 24, weight: .light))
+                    }
+                    .padding(20)
+                }
+                .foregroundStyle(AppTheme.accent)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 20)
         }
-    }
-
-    // MARK: - Navigation buttons
-
-    private var navigationButtons: some View {
-        HStack(spacing: 20) {
-            // Back button
-            Button {
-                goBack()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "chevron.left")
-                    Text("Back")
-                }
-                .font(.body.weight(.medium))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(isFirstStep ? Color(uiColor: .systemGray5) : Color(uiColor: .systemGray6))
-                )
-                .foregroundStyle(isFirstStep ? .tertiary : .primary)
-            }
-            .disabled(isFirstStep)
-
-            // Next / Done button
-            Button {
-                goNext()
-            } label: {
-                HStack(spacing: 8) {
-                    Text(isLastStep ? "Done" : "Next")
-                    if !isLastStep {
-                        Image(systemName: "chevron.right")
-                    } else {
-                        Image(systemName: "checkmark")
-                    }
-                }
-                .font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor))
-                .foregroundStyle(.white)
-            }
+        .chefCanvasBackground()
+        .navigationBarHidden(true)
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .alert("Bon Appétit!", isPresented: $showCompletionAlert) {
+            Button("Done") { dismiss() }
+        } message: {
+            Text("You've completed all the steps. Enjoy your creation!")
         }
-    }
-
-    // MARK: - Q&A panel
-
-    private var qaPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Latest answer display
-            if let entry = latestAnswer {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                            .foregroundStyle(Color.accentColor)
-                            .font(.caption)
-                        Text("Assistant")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        if entry.isStreaming {
-                            ProgressView()
-                                .scaleEffect(0.6)
-                        }
-                    }
-
-                    Text(entry.isStreaming && entry.answer.isEmpty ? "Thinking…" : entry.answer)
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(12)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                .animation(.easeInOut, value: entry.answer)
-            }
-
-            // Input row
-            HStack(spacing: 10) {
-                TextField("Ask a question about this step…", text: $question, axis: .vertical)
-                    .font(.subheadline)
-                    .lineLimit(1...3)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                    .submitLabel(.send)
-                    .onSubmit {
-                        sendQuestion()
-                    }
-
-                Button {
-                    sendQuestion()
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 34))
-                        .foregroundStyle(canSend ? Color.accentColor : Color(uiColor: .systemGray4))
-                }
-                .disabled(!canSend)
-            }
-        }
-    }
-
-    // MARK: - Helpers
-
-    private var canSend: Bool {
-        !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSendingQuestion
     }
 
     private func goNext() {
-        guard hasSteps else { return }
-        if isLastStep {
-            showCompletionAlert = true
-        } else {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                viewModel.currentStepIndex += 1
-            }
-        }
+        if isLastStep { showCompletionAlert = true }
+        else { withAnimation { viewModel.currentStepIndex += 1 } }
     }
 
     private func goBack() {
-        guard hasSteps, !isFirstStep else { return }
-        withAnimation(.easeInOut(duration: 0.2)) {
-            viewModel.currentStepIndex -= 1
-        }
+        if !isFirstStep { withAnimation { viewModel.currentStepIndex -= 1 } }
     }
 
-    private func sendQuestion() {
-        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isSendingQuestion else { return }
-        question = ""
-        isSendingQuestion = true
-        Task {
-            await viewModel.sendFollowUp(trimmed)
-            isSendingQuestion = false
-        }
-    }
-
-    // MARK: - Swipe gesture
-
-    /// Swipe left → Next step; swipe right → Back step.
     private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 40, coordinateSpace: .local)
-            .onEnded { value in
-                let horizontal = value.translation.width
-                let vertical = value.translation.height
-                // Only handle predominantly horizontal swipes
-                guard abs(horizontal) > abs(vertical) * 1.2 else { return }
-                if horizontal < -40 {
-                    goNext()
-                } else if horizontal > 40 {
-                    goBack()
-                }
-            }
+        DragGesture().onEnded { value in
+            if value.translation.width < -50 { goNext() }
+            else if value.translation.width > 50 { goBack() }
+        }
     }
 }
+
 
 // MARK: - Preview
 

@@ -16,201 +16,102 @@ struct OnboardingView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .center, spacing: 0) {
-                Spacer(minLength: 48)
+                Spacer(minLength: 60)
 
-                // App icon / logo mark
-                appLogo
-
-                Spacer(minLength: 32)
-
-                // Headline
-                VStack(spacing: 8) {
-                    Text("Cooking Assistant")
-                        .font(.largeTitle.bold())
+                // Elegant Headline
+                VStack(spacing: 12) {
+                    Text("The Cooking Assistant")
+                        .font(AppTheme.serifTitle(34))
+                        .foregroundStyle(AppTheme.text)
                         .multilineTextAlignment(.center)
 
-                    Text("Enter your OpenAI API key to get started")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    Text("Enter your Gemini API key to begin your culinary journey.")
+                        .font(AppTheme.body(16))
+                        .foregroundStyle(AppTheme.secondaryText)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
+                        .padding(.horizontal, 40)
+                }
+
+                Spacer(minLength: 60)
+
+                // Minimalist Input field
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("API KEY")
+                        .font(AppTheme.caption(12).weight(.bold))
+                        .kerning(1.2)
+                        .foregroundStyle(AppTheme.secondaryText)
+
+                    SecureField("Paste your key here", text: $apiKey)
+                        .font(AppTheme.body())
+                        .foregroundStyle(AppTheme.text)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .focused($isFieldFocused)
+                        .submitLabel(.go)
+                        .onSubmit {
+                            Task { await validateAndProceed() }
+                        }
+
+                    Rectangle()
+                        .frame(height: 1)
+                        .foregroundStyle(borderColor)
+                }
+                .padding(.horizontal, 40)
+
+                if let error = validationError {
+                    Text(error)
+                        .font(AppTheme.caption())
+                        .foregroundStyle(.red)
+                        .padding(.top, 8)
+                        .padding(.horizontal, 40)
+                        .transition(.opacity)
                 }
 
                 Spacer(minLength: 40)
 
-                // Input card
-                inputCard
+                // Validate button
+                Button {
+                    Task { await validateAndProceed() }
+                } label: {
+                    Text(isValidating ? "Validating..." : "Start Cooking")
+                        .font(AppTheme.body().weight(.medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(AppTheme.accent)
+                        .foregroundStyle(.white)
+                        .cornerRadius(AppTheme.cornerRadius)
+                }
+                .disabled(isValidating || apiKey.isEmpty)
+                .padding(.horizontal, 40)
 
                 Spacer(minLength: 24)
 
-                // Validate / Get started button
-                validateButton
-
-                Spacer(minLength: 16)
-
-                // Where to get a key
-                getKeyLink
+                // Get key link
+                Button {
+                    if let url = URL(string: "https://aistudio.google.com/app/apikey") {
+                        UIApplication.shared.open(url)
+                    }
+                } label: {
+                    Text("Get a Gemini API Key")
+                        .font(AppTheme.caption())
+                        .foregroundStyle(AppTheme.accent)
+                        .underline()
+                }
+                .buttonStyle(.plain)
 
                 Spacer(minLength: 48)
             }
-            .padding(.horizontal, 24)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .chefCanvasBackground()
         .onTapGesture {
             isFieldFocused = false
         }
     }
 
-    // MARK: - App logo
-
-    private var appLogo: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 28)
-                .fill(
-                    LinearGradient(
-                        colors: [Color.accentColor, Color.accentColor.opacity(0.6)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: 100, height: 100)
-                .shadow(color: Color.accentColor.opacity(0.35), radius: 16, y: 8)
-
-            Image(systemName: "fork.knife")
-                .font(.system(size: 44, weight: .medium))
-                .foregroundStyle(.white)
-        }
-    }
-
-    // MARK: - Input card
-
-    private var inputCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("API Key")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 10) {
-                Image(systemName: "key.fill")
-                    .foregroundStyle(.secondary)
-                    .font(.subheadline)
-
-                SecureField("sk-…", text: $apiKey)
-                    .font(.body)
-                    .textContentType(.password)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .focused($isFieldFocused)
-                    .submitLabel(.go)
-                    .onSubmit {
-                        Task { await validateAndProceed() }
-                    }
-
-                if !apiKey.isEmpty {
-                    Button {
-                        apiKey = ""
-                        validationError = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                            .font(.subheadline)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear API key")
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(borderColor, lineWidth: 1.5)
-            )
-
-            // Inline error message
-            if let error = validationError {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.caption)
-                    Text(error)
-                        .font(.caption)
-                }
-                .foregroundStyle(.red)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            Text("Your key is stored securely in the iOS Keychain and never leaves your device.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .animation(.easeInOut(duration: 0.2), value: validationError)
-    }
-
-    // MARK: - Validate button
-
-    private var validateButton: some View {
-        Button {
-            Task { await validateAndProceed() }
-        } label: {
-            ZStack {
-                if isValidating {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .progressViewStyle(.circular)
-                            .tint(.white)
-                        Text("Validating…")
-                            .font(.body.weight(.semibold))
-                    }
-                } else {
-                    Text("Get Started")
-                        .font(.body.weight(.semibold))
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(buttonBackgroundColor)
-            )
-            .foregroundStyle(.white)
-        }
-        .disabled(isValidating || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        .animation(.easeInOut(duration: 0.15), value: isValidating)
-    }
-
-    // MARK: - Get key link
-
-    private var getKeyLink: some View {
-        Button {
-            if let url = URL(string: "https://platform.openai.com/api-keys") {
-                UIApplication.shared.open(url)
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text("Where do I get a key?")
-                Image(systemName: "arrow.up.right.square")
-                    .font(.caption)
-            }
-            .font(.subheadline)
-            .foregroundStyle(Color.accentColor)
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Helpers
-
     private var borderColor: Color {
-        if validationError != nil { return .red }
-        if isFieldFocused { return Color.accentColor }
-        return Color(uiColor: .separator)
-    }
-
-    private var buttonBackgroundColor: Color {
-        apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? Color(uiColor: .systemGray3)
-            : Color.accentColor
+        if validationError != nil { return .red.opacity(0.5) }
+        if isFieldFocused { return AppTheme.accent }
+        return AppTheme.border
     }
 
     @MainActor
@@ -223,19 +124,17 @@ struct OnboardingView: View {
         validationError = nil
 
         do {
-            try await OpenAIService().validateAPIKey(trimmedKey)
-            // Success — persist and mark onboarding complete
-            KeychainService.save(key: "openai_api_key", value: trimmedKey)
+            try await GeminiService().validateAPIKey(trimmedKey)
+            KeychainService.save(key: "gemini_api_key", value: trimmedKey)
             hasCompletedOnboarding = true
-        } catch let error as OpenAIError {
-            validationError = error.localizedDescription
         } catch {
-            validationError = "Validation failed: \(error.localizedDescription)"
+            validationError = error.localizedDescription
         }
 
         isValidating = false
     }
 }
+
 
 // MARK: - Preview
 

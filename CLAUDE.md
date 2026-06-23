@@ -5,12 +5,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project
 
 AI-Powered Cooking Assistant — iOS 17.6+, SwiftUI, Swift Concurrency (async/await, AsyncThrowingStream).
-AI backend: OpenAI GPT-4o (vision + streaming text). No server-side backend — all AI is delegated to the OpenAI API over HTTPS.
+AI backend: Google Gemini 1.5 Flash (vision + streaming text). No server-side backend — all AI is delegated to the Google Gemini API over HTTPS.
 
 ## Architecture
 
-Strict MVVM:
-- **Views** — declarative SwiftUI structs, no business logic
+Strict MVVM with "Chef's Canvas" design system:
+- **Views** — declarative SwiftUI structs, minimalist design, serif typography
 - **ViewModels** — `@MainActor ObservableObject` classes, own all state and business logic
 - **Services** — wrap external API calls, return `AsyncThrowingStream` or `throws` Swift types
 - **Persistence** — accessed only through `PersistenceController` singleton
@@ -19,14 +19,15 @@ Central ViewModel is `CookingViewModel` — treat it as the single state machine
 
 ## Source layout
 
-The Xcode group is named `"New Group"` — the actual source path on disk is:
+The actual source path on disk is:
 
 ```
-New Group/CookingAssistant/
+CookingAssistant/
 ├── App/CookingAssistantApp.swift
-├── Services/OpenAIService.swift        # all OpenAI calls
+├── Services/GeminiService.swift        # all Gemini calls
 ├── ViewModels/CookingViewModel.swift   # @MainActor central state
 ├── Views/
+│   ├── AppTheme.swift                  # design system constants
 │   ├── CameraView.swift
 │   ├── IngredientsView.swift
 │   ├── RecipeView.swift
@@ -38,26 +39,22 @@ New Group/CookingAssistant/
 └── Persistence/PersistenceController.swift
 ```
 
-When creating new files, place them under `New Group/CookingAssistant/<layer>/`.
-
 ## Persistence
 
-Use **SwiftData** (`@Model` macro) — not Core Data. The SRS references Core Data but we use SwiftData.
-Set `isExcludedFromBackup = true` on the persistent store URL — recipes must not sync to iCloud in v1.0.
+Use **SwiftData** (`@Model` macro).
+Set `isExcludedFromBackup = true` on the persistent store URL.
 
-## OpenAI API
+## Gemini API
 
-All calls go through `OpenAIService`. Parameters per call type:
+All calls go through `GeminiService`. 
+
+API base: `https://generativelanguage.googleapis.com/v1` (v1, not v1beta — 1.5 models are 404 on v1beta)
 
 | Call | model | max_tokens | temperature | stream |
 |------|-------|-----------|-------------|--------|
-| Ingredient detection (vision) | gpt-4o | 300 | 0.2 | false |
-| Recipe generation | gpt-4o | 1500 | 0.7 | true |
-| Follow-up Q&A | gpt-4o | 600 | 0.5 | true |
-
-Q&A context: trim conversation to last 8 turns before sending if estimated token count exceeds 6000.
-
-Image prep: compress to JPEG, enforce max 1 MB before Base64-encoding. Images must never be written to disk — keep in memory only for the duration of the API call.
+| Ingredient detection (vision) | gemini-1.5-flash-002 | 300 | 0.2 | false |
+| Recipe generation | gemini-1.5-flash-002 | 1500 | 0.7 | true |
+| Follow-up Q&A | gemini-1.5-flash-002 | 600 | 0.5 | true |
 
 ## API key
 
@@ -66,29 +63,23 @@ During development: store the key in `Secrets.swift` (this file is gitignored �
 ```swift
 // Secrets.swift — gitignored
 enum Secrets {
-    static let openAIKey = "sk-..."
+    static let geminiKey = "AIza..."
 }
 ```
 
-In production (F-10): store exclusively in iOS Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. Never store in UserDefaults, plist, or any plaintext file.
+In production: store exclusively in iOS Keychain.
 
 ## Cook Mode
 
-- Parse numbered steps from recipe text using numbered line detection (e.g. `^\d+\.`)
-- Set `UIApplication.shared.isIdleTimerDisabled = true` on enter, restore to `false` on exit
-- Minimum 22pt font for step text
-- Text input for follow-up Q&A must be accessible from both `RecipeView` and `CookModeView`
-
-## Camera
-
-Use `AVCaptureSession`. Request camera permission only when `CameraView` first appears — not at app launch. No microphone permission (SRS v1.1 removed voice; Cook Mode is text-only with manual navigation).
+- Distraction-free, full-screen reading.
+- Swipe-based navigation or subtle arrows.
+- Minimalist progress bar at the top.
 
 ## Non-functional constraints
 
-- All API calls wrapped in `do/catch`; surface user-visible retry prompts on failure
-- Streaming: preserve partial text if SSE stream drops; show Retry option
-- No analytics SDK or third-party tracking in v1.0
-- No force-push to `main`
+- All API calls wrapped in `do/catch` with descriptive `GeminiError` types.
+- No analytics SDK or third-party tracking in v1.0.
+- No force-push to `main`.
 
 ## Git conventions
 

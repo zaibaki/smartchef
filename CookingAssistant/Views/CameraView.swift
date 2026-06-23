@@ -15,10 +15,8 @@ struct CameraView: View {
     @State private var isCapturing = false
     @State private var photoPickerItem: PhotosPickerItem?
 
-    // Retained across captures so ARC doesn't release before the async callback.
     @State private var captureDelegate: PhotoCaptureDelegate?
 
-    // True when running in Simulator (no real camera hardware)
     private var isSimulator: Bool {
 #if targetEnvironment(simulator)
         return true
@@ -29,113 +27,100 @@ struct CameraView: View {
 
     var body: some View {
         ZStack {
-            // Black background so UI is always visible, even with no camera feed.
             Color.black.ignoresSafeArea()
 
-            // Live preview (no-op on Simulator).
             CameraPreviewView(session: session)
                 .ignoresSafeArea()
-
-            // Dimming overlay while analysing.
-            if viewModel.isAnalyzing {
-                Color.black.opacity(0.45)
-                    .ignoresSafeArea()
-            }
+            
+            // Minimalist Viewfinder
+            viewfinderOverlay
 
             VStack {
+                HStack {
+                    Spacer()
+                    PhotosPicker(selection: $photoPickerItem, matching: .images) {
+                        Image(systemName: "photo.stack")
+                            .font(.system(size: 22))
+                            .foregroundStyle(.white)
+                            .padding(12)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .padding(.top, 16)
+                    .padding(.trailing, 20)
+                }
+                
                 Spacer()
 
-                // Simulator hint
                 if isSimulator {
-                    Text("Simulator — use the photo picker below")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                    Text("Simulator — pick a photo")
+                        .font(AppTheme.caption())
+                        .foregroundStyle(.white.opacity(0.8))
                         .padding(.bottom, 8)
                 }
 
-                // Capture / pick row
-                HStack(spacing: 36) {
+                // Shutter Row
+                HStack {
                     Spacer()
-
-                    // Camera shutter button (hidden on Simulator)
                     if !isSimulator {
                         Button { capturePhoto() } label: {
                             ZStack {
-                                Circle().fill(Color.white).frame(width: 72, height: 72)
-                                Circle().stroke(Color.white.opacity(0.6), lineWidth: 4).frame(width: 82, height: 82)
+                                Circle()
+                                    .stroke(.white, lineWidth: 3)
+                                    .frame(width: 76, height: 76)
+                                Circle()
+                                    .fill(.white)
+                                    .frame(width: 62, height: 62)
+                                    .opacity(isCapturing ? 0.5 : 1)
                             }
                         }
                         .disabled(viewModel.isAnalyzing || isCapturing)
-                        .opacity((viewModel.isAnalyzing || isCapturing) ? 0.5 : 1)
-                    }
-
-                    // Photo library picker (always visible; primary on Simulator)
-                    PhotosPicker(selection: $photoPickerItem, matching: .images) {
-                        ZStack {
-                            Circle()
-                                .fill(isSimulator ? Color.white : Color.white.opacity(0.25))
-                                .frame(width: isSimulator ? 72 : 52, height: isSimulator ? 72 : 52)
-                            Image(systemName: "photo.on.rectangle")
-                                .font(.system(size: isSimulator ? 28 : 22))
-                                .foregroundStyle(isSimulator ? Color.black : Color.white)
+                    } else {
+                        // Picker button as primary in simulator
+                        PhotosPicker(selection: $photoPickerItem, matching: .images) {
+                            Text("Select Photo")
+                                .font(AppTheme.body().weight(.medium))
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 12)
+                                .background(.white, in: Capsule())
+                                .foregroundStyle(.black)
                         }
                     }
-                    .disabled(viewModel.isAnalyzing)
-
                     Spacer()
                 }
-                .padding(.bottom, 48)
+                .padding(.bottom, 60)
             }
 
-            // Analysis progress overlay.
+            // Analysis Overlay
             if viewModel.isAnalyzing {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .progressViewStyle(.circular)
-                        .scaleEffect(1.4)
-                        .tint(.white)
-                    Text("Analysing…")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white)
+                ZStack {
+                    Color.black.opacity(0.6).ignoresSafeArea()
+                    VStack(spacing: 20) {
+                        ProgressView()
+                            .tint(.white)
+                        Text("IDENTIFYING INGREDIENTS")
+                            .font(AppTheme.caption(12).weight(.bold))
+                            .kerning(2)
+                            .foregroundStyle(.white)
+                    }
                 }
-                .padding(24)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
-        .navigationTitle("Camera")
-        .navigationBarTitleDisplayMode(.inline)
-        // Handle photo picked from library
         .onChange(of: photoPickerItem) { _, item in
             guard let item else { return }
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self),
                    let image = UIImage(data: data) {
+                    // Navigate immediately
+                    navigateToIngredients = true
+                    // Start analysis in background
                     await viewModel.analyzePhoto(image)
                 }
                 photoPickerItem = nil
             }
         }
-        // Navigate to IngredientsView once ingredients appear.
         .navigationDestination(isPresented: $navigateToIngredients) {
             IngredientsView()
         }
-        .onChange(of: viewModel.ingredients) { _, newValue in
-            if !newValue.isEmpty {
-                navigateToIngredients = true
-            }
-        }
-        // Error alert.
-        .alert("Error", isPresented: Binding(
-            get: { viewModel.errorMessage != nil },
-            set: { if !$0 { viewModel.errorMessage = nil } }
-        )) {
-            Button("Retake", role: .cancel) {
-                viewModel.errorMessage = nil
-            }
-        } message: {
-            Text(viewModel.errorMessage ?? "")
-        }
-        // Camera permission denied alert.
         .alert("Camera Access Required", isPresented: $cameraPermissionDenied) {
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -144,15 +129,44 @@ struct CameraView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Please allow camera access in Settings so you can take a photo of your ingredients.")
+            Text("Please allow camera access to identify ingredients.")
         }
-        .onAppear {
-            requestCameraPermissionAndSetup()
-        }
-        .onDisappear {
-            stopSession()
+        .onAppear { requestCameraPermissionAndSetup() }
+        .onDisappear { stopSession() }
+    }
+
+    private var viewfinderOverlay: some View {
+        ZStack {
+            let size: CGFloat = 240
+            let lineLength: CGFloat = 30
+            let lineWidth: CGFloat = 2
+            
+            Path { p in
+                // Top Left
+                p.move(to: CGPoint(x: 0, y: lineLength))
+                p.addLine(to: CGPoint(x: 0, y: 0))
+                p.addLine(to: CGPoint(x: lineLength, y: 0))
+                
+                // Top Right
+                p.move(to: CGPoint(x: size - lineLength, y: 0))
+                p.addLine(to: CGPoint(x: size, y: 0))
+                p.addLine(to: CGPoint(x: size, y: lineLength))
+                
+                // Bottom Left
+                p.move(to: CGPoint(x: 0, y: size - lineLength))
+                p.addLine(to: CGPoint(x: 0, y: size))
+                p.addLine(to: CGPoint(x: lineLength, y: size))
+                
+                // Bottom Right
+                p.move(to: CGPoint(x: size - lineLength, y: size))
+                p.addLine(to: CGPoint(x: size, y: size))
+                p.addLine(to: CGPoint(x: size, y: size - lineLength))
+            }
+            .stroke(Color.white.opacity(0.8), lineWidth: lineWidth)
+            .frame(width: size, height: size)
         }
     }
+
 
     // MARK: - Camera setup
 
@@ -227,7 +241,11 @@ struct CameraView: View {
             isCapturing = false
             let compressed = image.jpegData(compressionQuality: 0.8)
                 .flatMap { UIImage(data: $0) } ?? image
-            Task { await viewModel.analyzePhoto(compressed) }
+            Task { 
+                // Navigate immediately
+                navigateToIngredients = true
+                await viewModel.analyzePhoto(compressed)
+            }
         }
         captureDelegate = delegate
         photoOutput.capturePhoto(with: settings, delegate: delegate)

@@ -14,11 +14,12 @@ The user will specify a feature ID (F-01 through F-11) or a description. If unsp
 ### 2. Read the implementation
 
 Read the relevant files:
-- `New Group/CookingAssistant/Services/OpenAIService.swift`
-- `New Group/CookingAssistant/ViewModels/CookingViewModel.swift`
-- `New Group/CookingAssistant/Views/<relevant view>.swift`
-- `New Group/CookingAssistant/Models/<relevant model>.swift`
-- `New Group/CookingAssistant/Persistence/PersistenceController.swift`
+- `CookingAssistant/Services/GeminiService.swift`
+- `CookingAssistant/ViewModels/CookingViewModel.swift`
+- `CookingAssistant/Views/<relevant view>.swift`
+- `CookingAssistant/Models/<relevant model>.swift`
+- `CookingAssistant/Persistence/PersistenceController.swift`
+- `CookingAssistant/Views/AppTheme.swift`
 
 ### 3. Check each criterion
 
@@ -27,7 +28,7 @@ For each feature, evaluate these acceptance criteria:
 **F-01 / F-02 — Camera + Ingredient Detection**
 - [ ] Camera preview launches within 1s of opening the app
 - [ ] Captured JPEG does not exceed 1 MB before Base64 encoding
-- [ ] GPT-4o returns a valid JSON array of ingredient strings
+- [ ] Gemini-1.5-flash returns a valid JSON array of ingredient strings
 - [ ] API errors show a user-facing message and return to the camera screen
 - [ ] Detected ingredients appear in a scrollable list
 
@@ -39,13 +40,13 @@ For each feature, evaluate these acceptance criteria:
 
 **F-04 / F-05 — Streaming Recipe Generation + Display**
 - [ ] First token renders within 3s of tapping "Generate Recipe"
-- [ ] Recipe text updates incrementally (typewriter effect) without jank
+- [ ] Recipe text updates incrementally without jank
 - [ ] Completed recipe includes: dish name, ingredient list with quantities, ≥3 numbered steps
 - [ ] User can cancel streaming via a "Stop" button
 
 **F-06 — Cook Mode**
 - [ ] Steps parsed via numbered line detection (`^\d+\.`)
-- [ ] Steps displayed in ≥22pt font
+- [ ] Steps displayed in ≥22pt font (using AppTheme.serifTitle)
 - [ ] Next/Back buttons or horizontal swipe navigates between steps
 - [ ] "Step X of Y" progress indicator shown
 - [ ] `UIApplication.shared.isIdleTimerDisabled = true` while in Cook Mode
@@ -63,20 +64,19 @@ For each feature, evaluate these acceptance criteria:
 - [ ] SwiftData store has `isExcludedFromBackup = true`
 
 **F-09 — Recipe History**
-- [ ] Saved recipes browsable in a list
-- [ ] Tapping a recipe opens it in RecipeView
+- [ ] Saved recipes browsable in a list (as cards)
+- [ ] Tapping a recipe opens it in SavedRecipeView
 
 **F-10 — API Key Onboarding**
 - [ ] Key stored in Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`
 - [ ] Key never stored in UserDefaults or plist
 - [ ] Validation call completes within 5s with success/failure feedback
-- [ ] Key updatable/deletable from Settings
+- [ ] Key updatable/deletable from Onboarding/Settings
 
 **Security / Privacy (non-functional)**
 - [ ] Images never written to disk
 - [ ] No third-party analytics SDK
 - [ ] Camera permission requested on CameraView appear, not at launch
-- [ ] No Microphone permission in Info.plist
 
 ### 4. Report
 

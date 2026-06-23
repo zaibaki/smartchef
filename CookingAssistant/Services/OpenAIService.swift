@@ -7,329 +7,244 @@ enum OpenAIError: LocalizedError {
     case invalidAPIKey
     case noIngredientsFound
     case networkError(Error)
-    case decodingError
+    case decodingError(String)
+    case rateLimited
 
     var errorDescription: String? {
         switch self {
-        case .invalidAPIKey:
-            return "Invalid API key. Please check your key in Settings."
-        case .noIngredientsFound:
-            return "No ingredients detected. Try retaking the photo."
-        case .networkError(let e):
-            return "Network error: \(e.localizedDescription)"
-        case .decodingError:
-            return "Failed to parse API response."
+        case .invalidAPIKey:        return "Invalid API key. Please update Secrets.swift."
+        case .noIngredientsFound:   return "No ingredients detected. Try a clearer photo."
+        case .networkError(let e):  return "Connection error: \(e.localizedDescription)"
+        case .decodingError(let c): return "Failed to parse AI response: \(c)"
+        case .rateLimited:          return "Rate limit reached. Wait a moment and try again."
         }
     }
 }
 
-// MARK: - OpenAIService
+// MARK: - OpenAIService (Groq backend)
 
 final class OpenAIService {
 
-    // MARK: - Private types
-
-    private struct StreamChunk: Decodable {
-        struct Choice: Decodable {
-            struct Delta: Decodable { let content: String? }
-            let delta: Delta
-        }
-        let choices: [Choice]
-    }
-
-    private struct ChatResponse: Decodable {
-        struct Choice: Decodable {
-            struct Message: Decodable { let content: String? }
-            let message: Message
-        }
-        let choices: [Choice]
-    }
-
-    private struct ModelsResponse: Decodable {
-        let data: [ModelObject]
-        struct ModelObject: Decodable { let id: String }
-    }
-
-    // MARK: - Constants
-
-    private let baseURL = "https://api.openai.com/v1"
-    private let visionModel = "gpt-4o"
-    private let recipeModel = "gpt-4o"
-    private let qaModel = "gpt-4o"
-
-    // MARK: - API key resolution
+    private let baseURL     = "https://api.groq.com/openai/v1"
+    private let visionModel = "meta-llama/llama-4-scout-17b-16e-instruct"
+    private let textModel   = "llama-3.3-70b-versatile"
 
     private var apiKey: String {
-        KeychainService.load(key: "openai_api_key") ?? Secrets.openAIKey
+        KeychainService.load(key: "groq_api_key") ?? Secrets.groqKey
     }
 
-    // MARK: - Image compression
+    // MARK: - Ingredient detection (vision)
 
-    private func compressedJPEG(from image: UIImage, maxBytes: Int = 1_000_000) -> Data {
-        var quality: CGFloat = 0.9
-        var data = image.jpegData(compressionQuality: quality) ?? Data()
-        while data.count > maxBytes && quality > 0.1 {
-            quality -= 0.1
-            data = image.jpegData(compressionQuality: quality) ?? Data()
-        }
-        return data
-    }
-
-    // MARK: - Request builder
-
-    private func makeRequest(url: URL, body: [String: Any]) throws -> URLRequest {
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return request
-    }
-
-    // MARK: - Public API
-
-    /// Identifies ingredients in the provided image data.
-    /// Returns an array of ingredient name strings.
     func identifyIngredients(imageData: Data) async throws -> [String] {
         let base64 = imageData.base64EncodedString()
-        let imageURL = "data:image/jpeg;base64,\(base64)"
-
-        let messages: [[String: Any]] = [
-            [
-                "role": "user",
-                "content": [
-                    [
-                        "type": "text",
-                        "text": "Look at this image and identify all the food ingredients visible. Return ONLY a JSON array of ingredient name strings, with no extra text, markdown, or explanation. Example format: [\"eggs\", \"butter\", \"flour\"]. If no ingredients are visible, return an empty array []."
-                    ],
-                    [
-                        "type": "image_url",
-                        "image_url": ["url": imageURL]
-                    ]
-                ] as [[String: Any]]
-            ]
-        ]
-
         let body: [String: Any] = [
             "model": visionModel,
-            "messages": messages,
             "max_tokens": 300,
-            "temperature": 0.2
+            "temperature": 0.2,
+            "messages": [[
+                "role": "user",
+                "content": [
+                    ["type": "text",
+                     "text": "Identify all food ingredients in this image. Return ONLY a JSON array of strings, e.g. [\"tomato\",\"basil\"]. No other text."],
+                    ["type": "image_url",
+                     "image_url": ["url": "data:image/jpeg;base64,\(base64)"]]
+                ]
+            ]]
         ]
+        let (data, response) = try await post(path: "/chat/completions", body: body)
+        try checkStatus(response, data: data)
 
-        let url = URL(string: "\(baseURL)/chat/completions")!
-        let request: URLRequest
-        do {
-            request = try makeRequest(url: url, body: body)
-        } catch {
-            throw OpenAIError.networkError(error)
-        }
-
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await URLSession.shared.data(for: request)
-        } catch {
-            throw OpenAIError.networkError(error)
-        }
-
-        if let httpResponse = response as? HTTPURLResponse {
-            if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
-                throw OpenAIError.invalidAPIKey
+        struct Response: Decodable {
+            struct Choice: Decodable {
+                struct Message: Decodable { let content: String? }
+                let message: Message
             }
+            let choices: [Choice]
         }
-
-        guard let chatResponse = try? JSONDecoder().decode(ChatResponse.self, from: data),
-              let content = chatResponse.choices.first?.message.content else {
-            throw OpenAIError.decodingError
+        guard let result = try? JSONDecoder().decode(Response.self, from: data),
+              let raw = result.choices.first?.message.content else {
+            throw OpenAIError.decodingError("Missing content in response")
         }
-
-        // Strip any markdown code fences if present
-        let cleaned = content
+        let cleaned = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-
         guard let jsonData = cleaned.data(using: .utf8),
               let names = try? JSONDecoder().decode([String].self, from: jsonData) else {
-            throw OpenAIError.decodingError
+            throw OpenAIError.decodingError("Invalid JSON array: \(cleaned)")
         }
-
-        guard !names.isEmpty else {
-            throw OpenAIError.noIngredientsFound
-        }
-
+        if names.isEmpty { throw OpenAIError.noIngredientsFound }
         return names
     }
 
-    /// Streams recipe text tokens for the given ingredient list.
+    // MARK: - Recipe generation (streaming JSON)
+
     func generateRecipe(ingredients: [String]) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            Task {
-                let messages: [[String: Any]] = [
-                    [
-                        "role": "system",
-                        "content": "You are a professional chef. When given a list of ingredients, generate a complete recipe with: a dish name, an ingredient list with quantities, and numbered preparation steps."
-                    ],
-                    [
-                        "role": "user",
-                        "content": "I have these ingredients: \(ingredients.joined(separator: ", ")). Please create a recipe."
-                    ]
-                ]
+        let list = ingredients.joined(separator: ", ")
+        let prompt = """
+        Create a recipe using these ingredients: \(list).
 
-                let body: [String: Any] = [
-                    "model": recipeModel,
-                    "messages": messages,
-                    "max_tokens": 1500,
-                    "temperature": 0.7,
-                    "stream": true
-                ]
-
-                let url = URL(string: "\(baseURL)/chat/completions")!
-                let request: URLRequest
-                do {
-                    request = try self.makeRequest(url: url, body: body)
-                } catch {
-                    continuation.finish(throwing: OpenAIError.networkError(error))
-                    return
-                }
-
-                do {
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
-
-                    if let httpResponse = response as? HTTPURLResponse {
-                        if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
-                            continuation.finish(throwing: OpenAIError.invalidAPIKey)
-                            return
-                        }
-                    }
-
-                    for try await line in bytes.lines {
-                        guard line.hasPrefix("data: ") else { continue }
-                        if line == "data: [DONE]" { break }
-                        if let data = line.dropFirst(6).data(using: .utf8),
-                           let chunk = try? JSONDecoder().decode(StreamChunk.self, from: data),
-                           let token = chunk.choices.first?.delta.content {
-                            continuation.yield(token)
-                        }
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: OpenAIError.networkError(error))
-                }
-            }
+        Return ONLY valid JSON with no markdown fences, no extra text, exactly this shape:
+        {
+          "name": "Recipe Name",
+          "description": "One sentence appetising description",
+          "servings": "4",
+          "prepTime": "10 min",
+          "cookTime": "20 min",
+          "totalTime": "30 min",
+          "difficulty": "Easy",
+          "ingredients": [
+            {"amount": "2 cups", "item": "ingredient name"}
+          ],
+          "steps": [
+            {"number": 1, "text": "Full step instruction."}
+          ],
+          "tips": ["Optional helpful tip"]
         }
+        """
+        let body: [String: Any] = [
+            "model": textModel,
+            "max_tokens": 1500,
+            "temperature": 0.7,
+            "stream": true,
+            "messages": [
+                ["role": "system", "content": "You are a professional chef. Always respond with valid JSON only."],
+                ["role": "user",   "content": prompt]
+            ]
+        ]
+        return streamCompletion(body: body)
     }
 
-    /// Streams Q&A follow-up response tokens.
-    /// messages: full conversation array of dicts with "role" and "content" keys.
-    /// Trims to last 8 messages if estimated token count > 6000.
-    func sendFollowUp(messages: [[String: Any]]) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            Task {
-                let trimmedMessages = self.trimMessages(messages, maxTokenEstimate: 6000, keepLast: 8)
+    // MARK: - Follow-up Q&A (streaming, with optional image)
 
-                let body: [String: Any] = [
-                    "model": qaModel,
-                    "messages": trimmedMessages,
-                    "max_tokens": 600,
-                    "temperature": 0.5,
-                    "stream": true
-                ]
-
-                let url = URL(string: "\(baseURL)/chat/completions")!
-                let request: URLRequest
-                do {
-                    request = try self.makeRequest(url: url, body: body)
-                } catch {
-                    continuation.finish(throwing: OpenAIError.networkError(error))
-                    return
-                }
-
-                do {
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
-
-                    if let httpResponse = response as? HTTPURLResponse {
-                        if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
-                            continuation.finish(throwing: OpenAIError.invalidAPIKey)
-                            return
-                        }
-                    }
-
-                    for try await line in bytes.lines {
-                        guard line.hasPrefix("data: ") else { continue }
-                        if line == "data: [DONE]" { break }
-                        if let data = line.dropFirst(6).data(using: .utf8),
-                           let chunk = try? JSONDecoder().decode(StreamChunk.self, from: data),
-                           let token = chunk.choices.first?.delta.content {
-                            continuation.yield(token)
-                        }
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: OpenAIError.networkError(error))
-                }
-            }
-        }
+    func sendFollowUp(messages: [[String: Any]], hasImage: Bool = false) -> AsyncThrowingStream<String, Error> {
+        let trimmed = messages.count > 20 ? Array(messages.suffix(20)) : messages
+        let body: [String: Any] = [
+            "model": hasImage ? visionModel : textModel,
+            "max_tokens": 600,
+            "temperature": 0.5,
+            "stream": true,
+            "messages": trimmed
+        ]
+        return streamCompletion(body: body)
     }
 
-    /// Validates the API key via GET /v1/models — throws on 401/403.
+    // MARK: - Nutrition (non-streaming JSON)
+
+    func getNutrition(recipe: RecipeData) async throws -> NutritionData {
+        let ingredientList = recipe.ingredients.map { "\($0.amount) \($0.item)" }.joined(separator: ", ")
+        let prompt = """
+        Estimate nutrition per serving for a recipe called "\(recipe.name)" (serves \(recipe.servings)) with ingredients: \(ingredientList).
+        Return ONLY valid JSON, no markdown:
+        {"calories":450,"protein":"28g","carbs":"35g","fat":"18g","fiber":"4g","note":"Per serving, estimated"}
+        """
+        let body: [String: Any] = [
+            "model": textModel,
+            "max_tokens": 150,
+            "temperature": 0.1,
+            "messages": [
+                ["role": "system", "content": "You are a nutritionist. Always respond with valid JSON only."],
+                ["role": "user",   "content": prompt]
+            ]
+        ]
+        let (data, response) = try await post(path: "/chat/completions", body: body)
+        try checkStatus(response, data: data)
+
+        struct Resp: Decodable {
+            struct Choice: Decodable {
+                struct Msg: Decodable { let content: String? }
+                let message: Msg
+            }
+            let choices: [Choice]
+        }
+        guard let raw = (try? JSONDecoder().decode(Resp.self, from: data))?.choices.first?.message.content else {
+            throw OpenAIError.decodingError("No content")
+        }
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "```json", with: "")
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let jsonData = cleaned.data(using: .utf8),
+              let nutrition = try? JSONDecoder().decode(NutritionData.self, from: jsonData) else {
+            throw OpenAIError.decodingError("Invalid nutrition JSON: \(cleaned)")
+        }
+        return nutrition
+    }
+
+    // MARK: - Key validation
+
     func validateAPIKey(_ key: String) async throws {
-        let url = URL(string: "\(baseURL)/models")!
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
+        var request = URLRequest(url: URL(string: "\(baseURL)/models")!)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-
-        let (_, response): (Data, URLResponse)
-        do {
-            (_, response) = try await URLSession.shared.data(for: request)
-        } catch {
-            throw OpenAIError.networkError(error)
-        }
-
-        if let httpResponse = response as? HTTPURLResponse {
-            if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
-                throw OpenAIError.invalidAPIKey
-            }
-        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try checkStatus(response, data: data)
     }
 
     // MARK: - Private helpers
 
-    /// Estimates token count as characters / 4 (rough approximation).
-    private func estimatedTokenCount(for messages: [[String: Any]]) -> Int {
-        let totalChars = messages.reduce(0) { count, message in
-            let content = message["content"] as? String ?? ""
-            return count + content.count
-        }
-        return totalChars / 4
+    private func post(path: String, body: [String: Any]) async throws -> (Data, URLResponse) {
+        var request = URLRequest(url: URL(string: baseURL + path)!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await URLSession.shared.data(for: request)
     }
 
-    /// Returns messages trimmed to the last `keepLast` entries if token estimate exceeds `maxTokenEstimate`.
-    /// Always preserves the system message at index 0 if present.
-    private func trimMessages(
-        _ messages: [[String: Any]],
-        maxTokenEstimate: Int,
-        keepLast: Int
-    ) -> [[String: Any]] {
-        guard estimatedTokenCount(for: messages) > maxTokenEstimate else {
-            return messages
-        }
+    private func streamCompletion(body: [String: Any]) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                do {
+                    var request = URLRequest(url: URL(string: "\(baseURL)/chat/completions")!)
+                    request.httpMethod = "POST"
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+                    request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        // Separate system message (if any) from the rest
-        var systemMessages: [[String: Any]] = []
-        var conversationMessages: [[String: Any]] = []
+                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                        var errBody = ""
+                        for try await line in bytes.lines { errBody += line; if errBody.count > 500 { break } }
+                        print("DEBUG: Groq stream error \(http.statusCode): \(errBody)")
+                        throw OpenAIError.decodingError("HTTP \(http.statusCode)")
+                    }
 
-        for message in messages {
-            if (message["role"] as? String) == "system" {
-                systemMessages.append(message)
-            } else {
-                conversationMessages.append(message)
+                    for try await line in bytes.lines {
+                        guard line.hasPrefix("data: ") else { continue }
+                        let payload = line.dropFirst(6)
+                        if payload == "[DONE]" { break }
+
+                        struct Chunk: Decodable {
+                            struct Choice: Decodable {
+                                struct Delta: Decodable { let content: String? }
+                                let delta: Delta
+                            }
+                            let choices: [Choice]
+                        }
+                        if let data = payload.data(using: .utf8),
+                           let chunk = try? JSONDecoder().decode(Chunk.self, from: data),
+                           let token = chunk.choices.first?.delta.content {
+                            continuation.yield(token)
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
             }
         }
+    }
 
-        // Keep only the last `keepLast` non-system messages
-        let trimmed = conversationMessages.suffix(keepLast)
-        return systemMessages + trimmed
+    private func checkStatus(_ response: URLResponse, data: Data) throws {
+        guard let http = response as? HTTPURLResponse, http.statusCode != 200 else { return }
+        let body = String(data: data, encoding: .utf8) ?? "Status \(http.statusCode)"
+        print("DEBUG: Groq API Error (\(http.statusCode)): \(body)")
+        switch http.statusCode {
+        case 401, 403: throw OpenAIError.invalidAPIKey
+        case 429:      throw OpenAIError.rateLimited
+        default:       throw OpenAIError.decodingError(body)
+        }
     }
 }
